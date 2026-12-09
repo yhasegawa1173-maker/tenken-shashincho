@@ -84,3 +84,7 @@ section { margin-top: 18px; }
   position: fixed; inset: 0; z-index: 40; background: rgba(0,0,0,.35); color: #fff;
   display: flex; align-items: center; justify-content: center; font-size: 17px;
 }
+.out { border: 1px solid #e1e6ec; border-radius: 10px; padding: 10px; }
+.out-label { font-weight: 600; margin-bottom: 4px; }
+.out-btns { display: flex; gap: 8px; margin-top: 8px; }
+.out-btns > * { flex: 1; }

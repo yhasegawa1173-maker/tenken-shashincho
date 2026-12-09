@@ -312,7 +312,7 @@ async function renderInspection() {
     </main>
     <footer class="bar">
       <span>写真 ${no} 枚・${Math.max(1, Math.ceil(no / 3))} ページ</span>
-      <button class="primary" id="export">Excelを作る</button>
+      <button class="primary" id="export">Excel・PDFを作る</button>
     </footer>`;
 }
 
@@ -464,45 +464,59 @@ async function exportExcel() {
   if (empty && !confirm(`写真の入っていない枠が ${empty} 個あります。その枠は飛ばして作りますか？`)) return;
   const btn = document.getElementById('export');
   btn.disabled = true;
-  btn.textContent = '作成中…';
   try {
+    busy('Excelを作成中…');
     const photos = [];
     for (const s of withPhoto) {
       const p = await DB.get('photos', s.photoId);
       photos.push({ lines: s.lines, dataUrl: await blobToDataUrl(asBlob(p.full)), w: p.w, h: p.h });
     }
-    const blob = await Album.build(current.cover, photos);
     const c = current.cover;
-    const name = `${c.property}_${c.title}_${(c.start || '').replace(/-/g, '')}.xlsx`.replace(/[\\/:*?"<>|]/g, '_');
-    showExportDone(new File([blob], name, { type: blob.type }));
+    const base = `${c.property}_${c.title}_${(c.start || '').replace(/-/g, '')}`.replace(/[\\/:*?"<>|]/g, '_');
+    const xlsx = await Album.build(c, photos);
+    const pdf = await AlbumPdf.build(c, photos, (n, all) => busy(`PDFを作成中… ${n} / ${all} ページ`));
+    busy();
+    showExportDone([
+      { label: 'Excel（提出用）', file: new File([xlsx], base + '.xlsx', { type: xlsx.type }) },
+      { label: 'PDF（iPhoneで確認用）', file: new File([pdf], base + '.pdf', { type: 'application/pdf' }) },
+    ]);
   } catch (err) {
+    busy();
     console.error(err);
-    alert('Excelを作れませんでした：' + err.message);
+    alert('作成できませんでした：' + err.message);
   } finally {
     btn.disabled = false;
-    btn.textContent = 'Excelを作る';
   }
 }
 
-// 作ったExcelを送る。iPhoneでは共有ボタンを押した操作の中で共有画面を開く必要があるので、
+// 作ったファイルを送る。iPhoneでは共有ボタンを押した操作の中で共有画面を開く必要があるので、
 // 作成後にもう一度ボタンを押してもらう。
-function showExportDone(file) {
-  const url = URL.createObjectURL(file);
-  const canShare = navigator.canShare && navigator.canShare({ files: [file] });
+function showExportDone(items) {
+  const urls = items.map(it => URL.createObjectURL(it.file));
+  const canShare = f => navigator.canShare && navigator.canShare({ files: [f] });
   const dlg = document.createElement('div');
   dlg.className = 'modal';
   dlg.innerHTML = `<div class="modal-box">
-    <h2>Excelができました</h2>
-    <p class="filename">${esc(file.name)}（${Math.round(file.size / 1024)}KB）</p>
-    ${canShare ? '<button class="primary big" id="share">共有（メール・LINE・ファイルに保存）</button>' : ''}
-    <a class="button" id="dl" href="${url}" download="${esc(file.name)}">ダウンロード</a>
+    <h2>写真帳ができました</h2>
+    ${items.map((it, i) => `
+      <div class="out">
+        <div class="out-label">${esc(it.label)}</div>
+        <p class="filename">${esc(it.file.name)}（${Math.round(it.file.size / 1024)}KB）</p>
+        <div class="out-btns">
+          ${canShare(it.file) ? `<button class="primary" data-share="${i}">共有</button>` : ''}
+          <a class="button" href="${urls[i]}" ${it.file.type === 'application/pdf' ? 'target="_blank"' : `download="${esc(it.file.name)}"`}>${it.file.type === 'application/pdf' ? '開く' : 'ダウンロード'}</a>
+        </div>
+      </div>`).join('')}
+    <p class="muted">共有からメール・LINE・「ファイルに保存」を選べます。</p>
     <button id="close">閉じる</button></div>`;
   document.body.appendChild(dlg);
-  const share = dlg.querySelector('#share');
-  if (share) share.onclick = async () => {
-    try { await navigator.share({ files: [file], title: file.name }); } catch (e) { /* 取り消し */ }
-  };
-  dlg.querySelector('#close').onclick = () => { URL.revokeObjectURL(url); dlg.remove(); };
+  dlg.querySelectorAll('[data-share]').forEach(b => {
+    b.onclick = async () => {
+      const f = items[+b.dataset.share].file;
+      try { await navigator.share({ files: [f], title: f.name }); } catch (e) { /* 取り消し */ }
+    };
+  });
+  dlg.querySelector('#close').onclick = () => { urls.forEach(u => URL.revokeObjectURL(u)); dlg.remove(); };
 }
 
 // ---- 設定 ----
