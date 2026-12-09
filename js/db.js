@@ -1,19 +1,20 @@
 // iPhone の中（IndexedDB）にデータを保存する。外部には送らない。
 const DB = (() => {
-  const NAME = 'soyokaze-photo-album';
+  const NAME = 'tenken-photo-album';
+  const OLD_NAME = 'soyokaze-photo-album';   // 0.4.0 までの保存先。あれば中身を引き継ぐ
+  const STORES = ['facilities', 'inspections', 'photos', 'settings'];
   const VERSION = 1;
   let dbp = null;
 
-  function open() {
-    if (dbp) return dbp;
-    dbp = new Promise((resolve, reject) => {
-      const req = indexedDB.open(NAME, VERSION);
+  function rawOpen(name) {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(name, VERSION);
       req.onupgradeneeded = () => {
         const db = req.result;
         // facilities: 施設（設備構成を覚える）
         // inspections: 点検（写真帳1冊分）
         // photos: 写真本体（縮小済みJPEGとサムネイル）
-        // settings: 既定の点検者名など
+        // settings: 設定
         for (const s of ['facilities', 'inspections', 'photos']) {
           if (!db.objectStoreNames.contains(s)) db.createObjectStore(s, { keyPath: 'id' });
         }
@@ -21,6 +22,29 @@ const DB = (() => {
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
+    });
+  }
+
+  // 古い保存先のデータを新しい保存先へ写す（1回だけ）
+  async function migrate(db) {
+    if (!indexedDB.databases) return;
+    const list = await indexedDB.databases();
+    if (!list.some(d => d.name === OLD_NAME)) return;
+    const old = await rawOpen(OLD_NAME);
+    for (const s of STORES) {
+      const rows = await wrap(old.transaction(s).objectStore(s).getAll());
+      const st = db.transaction(s, 'readwrite').objectStore(s);
+      for (const r of rows) await wrap(st.put(r));
+    }
+    old.close();
+    await new Promise(r => { const q = indexedDB.deleteDatabase(OLD_NAME); q.onsuccess = q.onerror = q.onblocked = r; });
+  }
+
+  function open() {
+    if (dbp) return dbp;
+    dbp = rawOpen(NAME).then(async db => {
+      try { await migrate(db); } catch (e) { console.error('引き継ぎに失敗', e); }
+      return db;
     });
     return dbp;
   }

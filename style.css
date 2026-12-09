@@ -88,3 +88,7 @@ section { margin-top: 18px; }
 .out-label { font-weight: 600; margin-bottom: 4px; }
 .out-btns { display: flex; gap: 8px; margin-top: 8px; }
 .out-btns > * { flex: 1; }
+.help p, .help li { line-height: 1.7; }
+.help h3 { font-size: 15px; margin: 12px 0 4px; }
+.help ol, .help ul { padding-left: 1.4em; margin: 6px 0; }
+.help .note { background: #fff; border-left: 4px solid #1f5fa8; padding: 8px 10px; border-radius: 6px; font-size: 14px; color: #4a535e; }

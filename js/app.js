@@ -120,13 +120,14 @@ async function viewHome() {
       <div class="card-sub">写真 ${done} / ${slots.length} 枠</div></a>`;
   }).join('');
   $app.innerHTML = `
-    <header><h1>そよ風 点検写真帳</h1></header>
+    <header><h1>点検写真帳</h1></header>
     <main>
       <button class="primary big" onclick="go('#/new')">＋ 新しい点検</button>
       <h2>作成中の点検</h2>
-      ${rows || '<p class="muted">まだありません</p>'}
+      ${rows || '<p class="muted">まだありません。初めての方は「使い方」をご覧ください。</p>'}
       <div class="links">
         <a href="#/facilities">施設の管理</a>
+        <a href="#/help">使い方</a>
         <a href="#/settings">設定</a>
       </div>
     </main>`;
@@ -160,7 +161,7 @@ async function viewFacility(id) {
   $app.innerHTML = `
     <header><a class="back" href="#/facilities">‹ 戻る</a><h1>施設の編集</h1></header>
     <main>
-      <label class="field">施設名<input id="fname" value="${esc(f.name)}" placeholder="例：そよ風 ○○"></label>
+      <label class="field">施設名<input id="fname" value="${esc(f.name)}" placeholder="例：○○ホーム"></label>
       <h2>設置されている設備</h2>
       <div class="checks">${equipmentChecks(f.equipment)}</div>
       <button class="primary" id="save">保存</button>
@@ -190,7 +191,7 @@ async function viewNew() {
     <header><a class="back" href="#/">‹ 戻る</a><h1>新しい点検</h1></header>
     <main>
       <label class="field">施設名
-        <input id="fname" list="fac-list" placeholder="例：そよ風 ○○" autocomplete="off"></label>
+        <input id="fname" list="fac-list" placeholder="例：○○ホーム" autocomplete="off"></label>
       <datalist id="fac-list">${facilities.map(f => `<option value="${esc(f.name)}">`).join('')}</datalist>
       <h2>点検する消防設備</h2>
       <div class="checks" id="checks">${equipmentChecks([])}</div>
@@ -520,6 +521,88 @@ function showExportDone(items) {
 }
 
 // ---- 設定 ----
+// ---- 使い方（手順書） ----
+function viewHelp() {
+  $app.innerHTML = `
+    <header><a class="back" href="#/">‹ 戻る</a><h1>使い方</h1></header>
+    <main class="help">
+      <p>消防設備点検の写真帳を、スマートフォンだけで作るアプリです。
+      できあがるのは、提出用のExcelと、スマートフォンで確認するためのPDFです。</p>
+
+      <h2>1. はじめに（最初の1回だけ）</h2>
+      <p>アプリとして使えるように、ホーム画面に追加します。</p>
+      <h3>iPhone</h3>
+      <ol>
+        <li>Safariでこのページを開く</li>
+        <li>画面下の共有ボタン（□に↑）を押す</li>
+        <li>「ホーム画面に追加」を押す</li>
+      </ol>
+      <h3>Android</h3>
+      <ol>
+        <li>Chromeでこのページを開く</li>
+        <li>右上の「︙」を押す</li>
+        <li>「ホーム画面に追加」を押す</li>
+      </ol>
+      <p class="note">以後は、ホーム画面の「点検写真帳」から開いてください。
+      ブラウザのまま使うと、しばらく開かなかったときにデータが消えることがあります。</p>
+
+      <h2>2. 写真帳の土台を作る</h2>
+      <ol>
+        <li>最初の画面で「＋ 新しい点検」を押す</li>
+        <li>施設名を入れる（前に使った施設名は候補に出ます）</li>
+        <li>点検する消防設備にチェックを入れる</li>
+        <li>「この内容で写真帳を作成」を押す</li>
+      </ol>
+      <p>設備ごとに写真枠が1つずつでき、説明欄に「消火器具　点検」のように入ります。</p>
+      <p class="note">前に使った施設名を選ぶと、前回の設備にチェックが入ります。
+      表紙の点検名・点検日を変えたいときは、ボタンの下の「表紙の内容」を開きます。</p>
+
+      <h2>3. 写真を入れる</h2>
+      <ol>
+        <li>写真枠（📷 撮影・選択）を押す</li>
+        <li>「写真ライブラリ」から選ぶか、「写真を撮る」で撮影する</li>
+      </ol>
+      <ul>
+        <li><b>写真を差し替える</b>：写真の入った枠をもう一度押して選び直す（やめるときは「キャンセル」）</li>
+        <li><b>説明を直す</b>：右の欄をそのまま書き換える（1行が説明欄の1段、9段まで）</li>
+        <li><b>同じ設備の写真を増やす</b>：「＋ 枠を追加」、または「＋ 写真をまとめて追加」で何枚も選ぶ</li>
+        <li><b>順番を変える</b>：↑ ↓ を押す</li>
+        <li><b>設備を足す</b>：画面のいちばん下の「＋ 設備を追加…」から選ぶ</li>
+        <li><b>設備を外す</b>：設備名の右の「設備ごと外す」</li>
+      </ul>
+      <p class="note">入力した内容と写真は、その場で自動的に保存されます。途中で閉じても続きから再開できます。</p>
+
+      <h2>4. Excel・PDFを作って送る</h2>
+      <ol>
+        <li>画面下の「Excel・PDFを作る」を押す</li>
+        <li>できあがった画面で、Excel・PDFそれぞれの「共有」を押す</li>
+        <li>メール・LINE・「ファイルに保存」などを選ぶ</li>
+      </ol>
+      <ul>
+        <li><b>Excel（提出用）</b>：A4縦・1ページ写真3枚。パソコンのExcelで開いて提出してください。</li>
+        <li><b>PDF（確認用）</b>：Excelと同じ見た目です。スマートフォンで中身を確かめるときに使います。
+        （スマートフォンでExcelを開くと、表示が崩れて見えることがありますが、パソコンでは正しく表示されます）</li>
+      </ul>
+      <p class="note">写真の入っていない枠は飛ばして、№は1から順に振られます。</p>
+
+      <h2>5. 気をつけること</h2>
+      <ul>
+        <li>写真と入力内容は<b>このスマートフォンの中だけ</b>に保存されます。ほかの人や会社のサーバーには送られません。</li>
+        <li>機種変更・ブラウザのデータ消去をすると消えます。<b>点検の日のうちにExcel・PDFを作って送る</b>ようにしてください。</li>
+        <li>送ったあとの点検は、点検の画面のいちばん下の「この点検を削除」で消せます（写真も消えて、スマートフォンの容量が空きます）。</li>
+        <li>アプリが新しくなったときは、一度閉じて開き直すと反映されます。</li>
+      </ul>
+
+      <h2>困ったとき</h2>
+      <ul>
+        <li><b>写真が入らない</b>：アプリを閉じて開き直し、もう一度その枠を押してください。</li>
+        <li><b>設備の一覧に無い設備がある</b>：点検の画面の「＋ 設備を追加…」→「その他（名前を入力）」で追加できます。</li>
+        <li><b>共有ボタンが出ない</b>：「ダウンロード」または「開く」から保存してください。</li>
+      </ul>
+      <p class="muted">版：${APP_VERSION}</p>
+    </main>`;
+}
+
 async function viewSettings() {
   let persisted = false;
   if (navigator.storage?.persisted) persisted = await navigator.storage.persisted();
@@ -545,6 +628,7 @@ async function route() {
   if ((m = h.match(/^#\/facility\/(.+)$/))) return viewFacility(m[1]);
   if ((m = h.match(/^#\/insp\/(.+)$/))) return viewInspection(m[1]);
   if (h === '#/settings') return viewSettings();
+  if (h === '#/help') return viewHelp();
   return viewHome();
 }
 window.addEventListener('hashchange', route);
