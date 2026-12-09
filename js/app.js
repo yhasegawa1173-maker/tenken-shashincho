@@ -1,0 +1,488 @@
+// 画面の組み立てと操作。画面は URL の # で切り替える。
+//   #/            点検の一覧
+//   #/new         新しい点検（施設と設備を選ぶ）
+//   #/insp/ID     点検（写真を撮る・説明を直す・Excelを作る）
+//   #/facilities  施設の一覧　　#/facility/ID  施設の編集
+//   #/settings    設定
+const $app = document.getElementById('app');
+const thumbUrls = new Map();   // 写真ID → サムネイルの表示用URL
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+const go = h => { location.hash = h; };
+
+function toast(msg) {
+  const t = document.createElement('div');
+  t.className = 'toast';
+  t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 2500);
+}
+
+// ---- 写真の読み込み（長辺1400pxに縮小。元の写真は変えない） ----
+function loadImage(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('写真を読み込めませんでした')); };
+    img.src = url;
+  });
+}
+
+function resize(img, max, quality) {
+  const sc = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+  const w = Math.round(img.naturalWidth * sc), h = Math.round(img.naturalHeight * sc);
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  cv.getContext('2d').drawImage(img, 0, 0, w, h);   // 向き（EXIF）はブラウザが反映済み
+  return new Promise(res => cv.toBlob(b => res({ blob: b, w, h }), 'image/jpeg', quality));
+}
+
+async function savePhoto(file) {
+  const img = await loadImage(file);
+  const full = await resize(img, 1400, 0.85);
+  const thumb = await resize(img, 360, 0.7);
+  const id = newId();
+  await DB.put('photos', { id, full: full.blob, thumb: thumb.blob, w: full.w, h: full.h });
+  return id;
+}
+
+async function thumbUrl(id) {
+  if (!thumbUrls.has(id)) {
+    const p = await DB.get('photos', id);
+    if (!p) return '';
+    thumbUrls.set(id, URL.createObjectURL(p.thumb));
+  }
+  return thumbUrls.get(id);
+}
+
+function pickFiles(multiple) {
+  return new Promise(resolve => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.multiple = multiple;
+    input.onchange = () => resolve([...input.files]);
+    input.click();
+  });
+}
+
+// ---- 点検の一覧 ----
+async function viewHome() {
+  const list = (await DB.all('inspections')).sort((a, b) => b.updatedAt - a.updatedAt);
+  const rows = list.map(i => {
+    const slots = i.sections.flatMap(s => s.slots);
+    const done = slots.filter(s => s.photoId).length;
+    return `<a class="card" href="#/insp/${i.id}">
+      <div class="card-title">${esc(i.cover.property)}</div>
+      <div class="card-sub">${esc(i.cover.work)}　${esc(i.cover.start)}</div>
+      <div class="card-sub">写真 ${done} / ${slots.length} 枠</div></a>`;
+  }).join('');
+  $app.innerHTML = `
+    <header><h1>そよ風 点検写真帳</h1></header>
+    <main>
+      <button class="primary big" onclick="go('#/new')">＋ 新しい点検</button>
+      <h2>作成中の点検</h2>
+      ${rows || '<p class="muted">まだありません</p>'}
+      <div class="links">
+        <a href="#/facilities">施設の管理</a>
+        <a href="#/settings">設定</a>
+      </div>
+    </main>`;
+}
+
+// ---- 設備のチェック欄（施設の編集と新しい点検で共通） ----
+function equipmentChecks(selected) {
+  return EQUIPMENT_TEMPLATES.map(t => `
+    <label class="check"><input type="checkbox" name="eq" value="${t.key}" ${selected.includes(t.key) ? 'checked' : ''}>
+    <span>${esc(t.name)}</span></label>`).join('');
+}
+const checkedEquipment = () => [...document.querySelectorAll('input[name=eq]:checked')].map(e => e.value);
+
+// ---- 施設 ----
+async function viewFacilities() {
+  const list = (await DB.all('facilities')).sort((a, b) => a.name.localeCompare(b.name, 'ja'));
+  $app.innerHTML = `
+    <header><a class="back" href="#/">‹ 戻る</a><h1>施設の管理</h1></header>
+    <main>
+      <button class="primary" onclick="go('#/facility/new')">＋ 施設を追加</button>
+      ${list.map(f => `<a class="card" href="#/facility/${f.id}">
+        <div class="card-title">${esc(f.name)}</div>
+        <div class="card-sub">${f.equipment.map(k => esc(findTemplate(k)?.name ?? k)).join('・') || '設備なし'}</div></a>`).join('')
+        || '<p class="muted">まだありません。点検を始めるときにも登録できます。</p>'}
+    </main>`;
+}
+
+async function viewFacility(id) {
+  const f = id === 'new' ? { id: newId(), name: '', equipment: [] } : await DB.get('facilities', id);
+  if (!f) return go('#/facilities');
+  $app.innerHTML = `
+    <header><a class="back" href="#/facilities">‹ 戻る</a><h1>施設の編集</h1></header>
+    <main>
+      <label class="field">施設名<input id="fname" value="${esc(f.name)}" placeholder="例：そよ風 ○○"></label>
+      <h2>設置されている設備</h2>
+      <div class="checks">${equipmentChecks(f.equipment)}</div>
+      <button class="primary" id="save">保存</button>
+      ${id === 'new' ? '' : '<button class="danger" id="del">この施設を削除</button>'}
+    </main>`;
+  document.getElementById('save').onclick = async () => {
+    f.name = document.getElementById('fname').value.trim();
+    if (!f.name) return toast('施設名を入れてください');
+    f.equipment = checkedEquipment();
+    await DB.put('facilities', f);
+    toast('保存しました');
+    go('#/facilities');
+  };
+  const del = document.getElementById('del');
+  if (del) del.onclick = async () => {
+    if (!confirm(`「${f.name}」を削除しますか？（作成済みの点検は残ります）`)) return;
+    await DB.del('facilities', f.id);
+    go('#/facilities');
+  };
+}
+
+// ---- 新しい点検 ----
+async function viewNew() {
+  const facilities = (await DB.all('facilities')).sort((a, b) => a.name.localeCompare(b.name, 'ja'));
+  const d = new Date();
+  $app.innerHTML = `
+    <header><a class="back" href="#/">‹ 戻る</a><h1>新しい点検</h1></header>
+    <main>
+      <label class="field">施設名
+        <input id="fname" list="fac-list" placeholder="例：そよ風 ○○" autocomplete="off"></label>
+      <datalist id="fac-list">${facilities.map(f => `<option value="${esc(f.name)}">`).join('')}</datalist>
+      <h2>点検する消防設備</h2>
+      <div class="checks" id="checks">${equipmentChecks([])}</div>
+      <button class="primary big" id="create">この内容で写真帳を作成</button>
+      <details class="cover">
+        <summary>表紙の内容（必要なときだけ変更）</summary>
+        <label class="field">表題<input id="title" value="点検写真帳"></label>
+        <label class="field">点検名<input id="work" value="${d.getFullYear()}年${d.getMonth() + 1}月 消防設備点検"></label>
+        <div class="row2">
+          <label class="field">点検日<input type="date" id="start" value="${today()}"></label>
+          <label class="field">終了日（1日なら空欄）<input type="date" id="end"></label>
+        </div>
+      </details>
+    </main>`;
+  // 前に使った施設名を入れたら、前回の設備にチェックを入れる
+  const $name = document.getElementById('fname');
+  $name.addEventListener('change', () => {
+    const f = facilities.find(x => x.name === $name.value.trim());
+    if (f) document.getElementById('checks').innerHTML = equipmentChecks(f.equipment);
+  });
+
+  document.getElementById('create').onclick = async () => {
+    const v = k => document.getElementById(k).value.trim();
+    const name = v('fname');
+    if (!name) return toast('施設名を入れてください');
+    const eq = checkedEquipment();
+    if (!eq.length) return toast('点検する設備にチェックを入れてください');
+    // 施設名ごとに設備の選び方を覚えておく（次回の入力が楽になる）
+    const fac = facilities.find(x => x.name === name) || { id: newId(), name };
+    fac.equipment = eq;
+    await DB.put('facilities', fac);
+    const insp = {
+      id: newId(), facilityId: fac.id, createdAt: Date.now(), updatedAt: Date.now(),
+      cover: { title: v('title'), property: name, work: v('work'), start: v('start'), end: v('end') },
+      sections: EQUIPMENT_TEMPLATES.filter(t => eq.includes(t.key)).map(t => newSection(t.key, t.name)),
+    };
+    await DB.put('inspections', insp);
+    go('#/insp/' + insp.id);
+  };
+}
+
+// ---- 点検（写真を撮る画面） ----
+let current = null;
+let saveTimer = null;
+function saveSoon() {
+  current.updatedAt = Date.now();
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => DB.put('inspections', current), 400);
+}
+async function saveNow() {
+  clearTimeout(saveTimer);
+  current.updatedAt = Date.now();
+  await DB.put('inspections', current);
+}
+
+async function slotHtml(sec, slot, no) {
+  const url = slot.photoId ? await thumbUrl(slot.photoId) : '';
+  return `<div class="slot" data-sec="${sec.id}" data-slot="${slot.id}">
+    <button class="photo ${url ? '' : 'empty'}" data-act="photo">
+      ${url ? `<img src="${url}" alt="">` : '<span>📷<br>撮影・選択</span>'}
+    </button>
+    <div class="slot-body">
+      <div class="slot-no">${no ? '№ ' + no : '（写真なし）'}</div>
+      <textarea data-act="lines" rows="5" placeholder="説明（1行＝説明欄の1段、9段まで）">${esc(slot.lines.join('\n'))}</textarea>
+      <div class="slot-tools">
+        <button data-act="up" title="上へ">↑</button>
+        <button data-act="down" title="下へ">↓</button>
+        ${slot.photoId ? '<button data-act="unphoto">写真を外す</button>' : ''}
+        <button data-act="delslot" class="danger-text">枠を削除</button>
+      </div>
+    </div></div>`;
+}
+
+async function viewInspection(id) {
+  current = await DB.get('inspections', id);
+  if (!current) return go('#/');
+  await renderInspection();
+}
+
+async function renderInspection() {
+  const c = current.cover;
+  let no = 0;
+  let body = '';
+  for (const sec of current.sections) {
+    let slots = '';
+    for (const slot of sec.slots) slots += await slotHtml(sec, slot, slot.photoId ? ++no : 0);
+    body += `<section data-sec="${sec.id}">
+      <div class="sec-head"><h2>${esc(sec.name)}</h2>
+        <button class="small danger-text" data-act="delsec">設備ごと外す</button></div>
+      ${slots}
+      <div class="sec-tools">
+        <button data-act="addslot">＋ 枠を追加</button>
+        <button data-act="addmulti">＋ 写真をまとめて追加</button>
+      </div></section>`;
+  }
+  const used = EQUIPMENT_TEMPLATES.filter(t => !current.sections.some(s => s.key === t.key));
+  $app.innerHTML = `
+    <header><a class="back" href="#/">‹ 一覧</a><h1>${esc(c.property)}</h1></header>
+    <main class="insp">
+      <details class="cover">
+        <summary>表紙：${esc(c.title)}／${esc(c.work)}／${esc(c.start)}${c.end && c.end !== c.start ? '〜' + esc(c.end) : ''}</summary>
+        <label class="field">表題<input data-cover="title" value="${esc(c.title)}"></label>
+        <label class="field">物件名<input data-cover="property" value="${esc(c.property)}"></label>
+        <label class="field">点検名<input data-cover="work" value="${esc(c.work)}"></label>
+        <div class="row2">
+          <label class="field">点検日<input type="date" data-cover="start" value="${esc(c.start)}"></label>
+          <label class="field">終了日<input type="date" data-cover="end" value="${esc(c.end)}"></label>
+        </div>
+      </details>
+      ${body}
+      <div class="add-eq">
+        <select id="addeq">
+          <option value="">＋ 設備を追加…</option>
+          ${used.map(t => `<option value="${t.key}">${esc(t.name)}</option>`).join('')}
+          <option value="__free">その他（名前を入力）</option>
+        </select>
+      </div>
+      <button class="danger" id="delinsp">この点検を削除</button>
+    </main>
+    <footer class="bar">
+      <span>写真 ${no} 枚・${Math.max(1, Math.ceil(no / 3))} ページ</span>
+      <button class="primary" id="export">Excelを作る</button>
+    </footer>`;
+}
+
+function findSlot(el) {
+  const sEl = el.closest('[data-slot]');
+  const secEl = el.closest('[data-sec]');
+  const sec = current.sections.find(s => s.id === secEl?.dataset.sec);
+  const slot = sec && sEl ? sec.slots.find(x => x.id === sEl.dataset.slot) : null;
+  return { sec, slot };
+}
+
+// 点検画面の操作（画面全体で受ける）
+$app.addEventListener('click', async e => {
+  if (!current || !location.hash.startsWith('#/insp/')) return;
+  const btn = e.target.closest('[data-act], #export, #delinsp');
+  if (!btn) return;
+  if (btn.id === 'export') return exportExcel();
+  if (btn.id === 'delinsp') {
+    if (!confirm('この点検と、撮った写真を削除しますか？（元に戻せません）')) return;
+    for (const s of current.sections) for (const x of s.slots) if (x.photoId) await DB.del('photos', x.photoId);
+    await DB.del('inspections', current.id);
+    current = null;
+    return go('#/');
+  }
+  const act = btn.dataset.act;
+  const { sec, slot } = findSlot(btn);
+  if (!sec) return;
+  const i = slot ? sec.slots.indexOf(slot) : -1;
+  switch (act) {
+    case 'photo': {
+      if (slot.photoId && !confirm('写真を差し替えますか？')) return;
+      const [file] = await pickFiles(false);
+      if (!file) return;
+      const old = slot.photoId;
+      slot.photoId = await savePhoto(file);
+      if (old) await DB.del('photos', old);
+      break;
+    }
+    case 'unphoto':
+      if (!confirm('この枠から写真を外しますか？')) return;
+      await DB.del('photos', slot.photoId);
+      slot.photoId = null;
+      break;
+    case 'up':
+      if (i > 0) [sec.slots[i - 1], sec.slots[i]] = [sec.slots[i], sec.slots[i - 1]];
+      break;
+    case 'down':
+      if (i < sec.slots.length - 1) [sec.slots[i + 1], sec.slots[i]] = [sec.slots[i], sec.slots[i + 1]];
+      break;
+    case 'delslot':
+      if (!confirm('この枠を削除しますか？')) return;
+      if (slot.photoId) await DB.del('photos', slot.photoId);
+      sec.slots.splice(i, 1);
+      break;
+    case 'addslot':
+      sec.slots.push({ id: newId(), lines: captionFor(sec.name), photoId: null });
+      break;
+    case 'addmulti': {
+      const files = await pickFiles(true);
+      if (!files.length) return;
+      toast(`${files.length}枚を取り込み中…`);
+      for (const file of files) sec.slots.push({ id: newId(), lines: captionFor(sec.name), photoId: await savePhoto(file) });
+      break;
+    }
+    case 'delsec':
+      if (!confirm(`「${sec.name}」を写真帳から外しますか？（撮った写真も消えます）`)) return;
+      for (const x of sec.slots) if (x.photoId) await DB.del('photos', x.photoId);
+      current.sections.splice(current.sections.indexOf(sec), 1);
+      break;
+    default:
+      return;
+  }
+  const y = window.scrollY;
+  await saveNow();
+  await renderInspection();
+  window.scrollTo(0, y);
+});
+
+$app.addEventListener('input', e => {
+  if (!current) return;
+  const t = e.target;
+  if (t.dataset.act === 'lines') {
+    const { slot } = findSlot(t);
+    let lines = t.value.split('\n');
+    if (lines.length > Album.LINES) {
+      lines = lines.slice(0, Album.LINES);
+      t.value = lines.join('\n');
+      toast(`説明は${Album.LINES}段までです`);
+    }
+    slot.lines = lines;
+    saveSoon();
+  } else if (t.dataset.cover) {
+    current.cover[t.dataset.cover] = t.value;
+    saveSoon();
+  }
+});
+
+$app.addEventListener('change', async e => {
+  if (!current || e.target.id !== 'addeq') return;
+  const key = e.target.value;
+  if (!key) return;
+  let sec;
+  if (key === '__free') {
+    const name = prompt('設備の名前');
+    if (!name) { e.target.value = ''; return; }
+    sec = newSection('free_' + newId(), name);
+  } else {
+    const t = findTemplate(key);
+    sec = newSection(key, t.name);
+  }
+  current.sections.push(sec);
+  await saveNow();
+  await renderInspection();
+  document.querySelector(`section[data-sec="${sec.id}"]`)?.scrollIntoView({ behavior: 'smooth' });
+});
+
+function blobToDataUrl(blob) {
+  return new Promise(resolve => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.readAsDataURL(blob);
+  });
+}
+
+async function exportExcel() {
+  await saveNow();
+  const slots = current.sections.flatMap(s => s.slots);
+  const withPhoto = slots.filter(s => s.photoId);
+  if (!withPhoto.length) return toast('写真が1枚もありません');
+  const empty = slots.length - withPhoto.length;
+  if (empty && !confirm(`写真の入っていない枠が ${empty} 個あります。その枠は飛ばして作りますか？`)) return;
+  const btn = document.getElementById('export');
+  btn.disabled = true;
+  btn.textContent = '作成中…';
+  try {
+    const photos = [];
+    for (const s of withPhoto) {
+      const p = await DB.get('photos', s.photoId);
+      photos.push({ lines: s.lines, dataUrl: await blobToDataUrl(p.full), w: p.w, h: p.h });
+    }
+    const blob = await Album.build(current.cover, photos);
+    const c = current.cover;
+    const name = `${c.property}_${c.title}_${(c.start || '').replace(/-/g, '')}.xlsx`.replace(/[\\/:*?"<>|]/g, '_');
+    showExportDone(new File([blob], name, { type: blob.type }));
+  } catch (err) {
+    console.error(err);
+    alert('Excelを作れませんでした：' + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Excelを作る';
+  }
+}
+
+// 作ったExcelを送る。iPhoneでは共有ボタンを押した操作の中で共有画面を開く必要があるので、
+// 作成後にもう一度ボタンを押してもらう。
+function showExportDone(file) {
+  const url = URL.createObjectURL(file);
+  const canShare = navigator.canShare && navigator.canShare({ files: [file] });
+  const dlg = document.createElement('div');
+  dlg.className = 'modal';
+  dlg.innerHTML = `<div class="modal-box">
+    <h2>Excelができました</h2>
+    <p class="filename">${esc(file.name)}（${Math.round(file.size / 1024)}KB）</p>
+    ${canShare ? '<button class="primary big" id="share">共有（メール・LINE・ファイルに保存）</button>' : ''}
+    <a class="button" id="dl" href="${url}" download="${esc(file.name)}">ダウンロード</a>
+    <button id="close">閉じる</button></div>`;
+  document.body.appendChild(dlg);
+  const share = dlg.querySelector('#share');
+  if (share) share.onclick = async () => {
+    try { await navigator.share({ files: [file], title: file.name }); } catch (e) { /* 取り消し */ }
+  };
+  dlg.querySelector('#close').onclick = () => { URL.revokeObjectURL(url); dlg.remove(); };
+}
+
+// ---- 設定 ----
+async function viewSettings() {
+  let persisted = false;
+  if (navigator.storage?.persisted) persisted = await navigator.storage.persisted();
+  $app.innerHTML = `
+    <header><a class="back" href="#/">‹ 戻る</a><h1>設定</h1></header>
+    <main>
+      <h2>データの保存について</h2>
+      <p class="muted">写真と点検の内容は、このiPhoneの中だけに保存されます。
+      Safariの「履歴とWebサイトデータを消去」をすると消えるので、Excelを作って送ってから消してください。</p>
+      <p class="muted">保存の保護：${persisted ? '有効' : '未設定（ホーム画面に追加すると消えにくくなります）'}</p>
+      <p class="muted">版：${APP_VERSION}</p>
+    </main>`;
+}
+
+// ---- 画面の切り替え ----
+async function route() {
+  const h = location.hash || '#/';
+  current = h.startsWith('#/insp/') ? current : null;
+  window.scrollTo(0, 0);
+  let m;
+  if (h === '#/new') return viewNew();
+  if (h === '#/facilities') return viewFacilities();
+  if ((m = h.match(/^#\/facility\/(.+)$/))) return viewFacility(m[1]);
+  if ((m = h.match(/^#\/insp\/(.+)$/))) return viewInspection(m[1]);
+  if (h === '#/settings') return viewSettings();
+  return viewHome();
+}
+window.addEventListener('hashchange', route);
+route();
+
+// 保存データを消えにくくする（対応ブラウザのみ）
+navigator.storage?.persist?.();
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  navigator.serviceWorker.register('sw.js');
+}
