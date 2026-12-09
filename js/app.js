@@ -23,52 +23,89 @@ function toast(msg) {
 }
 
 // ---- 写真の読み込み（長辺1400pxに縮小。元の写真は変えない） ----
+// iPhone の Safari で取り込みが途中から失敗しないように、次の点に気をつけている。
+// ・選択用の input を画面に置いておく（置かないと、選んだあとの知らせが届かないことがある）
+// ・写真は Blob ではなく ArrayBuffer で保存する（Safari では保存した Blob が後で読めなくなることがある）
+// ・使い終わった canvas はすぐ大きさ0にして、メモリを返す
 function loadImage(file) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
-    img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+    img.onload = () => resolve({ img, done: () => URL.revokeObjectURL(url) });
     img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('写真を読み込めませんでした')); };
     img.src = url;
   });
 }
 
-function resize(img, max, quality) {
-  const sc = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
-  const w = Math.round(img.naturalWidth * sc), h = Math.round(img.naturalHeight * sc);
+async function resize(src, sw, sh, max, quality) {
+  const sc = Math.min(1, max / Math.max(sw, sh));
+  const w = Math.round(sw * sc), h = Math.round(sh * sc);
   const cv = document.createElement('canvas');
   cv.width = w; cv.height = h;
-  cv.getContext('2d').drawImage(img, 0, 0, w, h);   // 向き（EXIF）はブラウザが反映済み
-  return new Promise(res => cv.toBlob(b => res({ blob: b, w, h }), 'image/jpeg', quality));
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, w, h);
+  ctx.drawImage(src, 0, 0, w, h);   // 向き（EXIF）はブラウザが反映済み
+  const blob = await new Promise(res => cv.toBlob(res, 'image/jpeg', quality));
+  cv.width = cv.height = 0;
+  if (!blob) throw new Error('写真の縮小に失敗しました');
+  return { buf: await blob.arrayBuffer(), w, h };
 }
 
 async function savePhoto(file) {
-  const img = await loadImage(file);
-  const full = await resize(img, 1400, 0.85);
-  const thumb = await resize(img, 360, 0.7);
-  const id = newId();
-  await DB.put('photos', { id, full: full.blob, thumb: thumb.blob, w: full.w, h: full.h });
-  return id;
+  const { img, done } = await loadImage(file);
+  try {
+    const full = await resize(img, img.naturalWidth, img.naturalHeight, 1400, 0.85);
+    const thumb = await resize(img, img.naturalWidth, img.naturalHeight, 360, 0.7);
+    const id = newId();
+    await DB.put('photos', { id, full: full.buf, thumb: thumb.buf, w: full.w, h: full.h });
+    return id;
+  } finally {
+    img.src = '';
+    done();
+  }
 }
+
+// 保存の形（前の版は Blob、今は ArrayBuffer）のどちらでも読めるようにする
+const asBlob = d => (d instanceof Blob ? d : new Blob([d], { type: 'image/jpeg' }));
 
 async function thumbUrl(id) {
   if (!thumbUrls.has(id)) {
     const p = await DB.get('photos', id);
     if (!p) return '';
-    thumbUrls.set(id, URL.createObjectURL(p.thumb));
+    thumbUrls.set(id, URL.createObjectURL(asBlob(p.thumb)));
   }
   return thumbUrls.get(id);
 }
 
 function pickFiles(multiple) {
   return new Promise(resolve => {
+    document.getElementById('picker')?.remove();
     const input = document.createElement('input');
+    input.id = 'picker';
     input.type = 'file';
     input.accept = 'image/*';
     input.multiple = multiple;
-    input.onchange = () => resolve([...input.files]);
+    input.style.display = 'none';
+    document.body.appendChild(input);
+    const finish = files => { input.remove(); resolve(files); };
+    input.addEventListener('change', () => finish([...input.files]));
+    input.addEventListener('cancel', () => finish([]));
     input.click();
   });
+}
+
+// 取り込み中の表示
+function busy(msg) {
+  let el = document.getElementById('busy');
+  if (!msg) { el?.remove(); return; }
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'busy';
+    el.className = 'busy';
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
 }
 
 // ---- 点検の一覧 ----
@@ -306,11 +343,20 @@ $app.addEventListener('click', async e => {
   const i = slot ? sec.slots.indexOf(slot) : -1;
   switch (act) {
     case 'photo': {
-      if (slot.photoId && !confirm('写真を差し替えますか？')) return;
+      // 確認ダイアログを先に出すと、iPhone では写真の選択画面が開かなくなるので出さない。
+      // 選択画面で「キャンセル」すれば、今の写真のまま。
       const [file] = await pickFiles(false);
       if (!file) return;
       const old = slot.photoId;
-      slot.photoId = await savePhoto(file);
+      busy('写真を取り込み中…');
+      try {
+        slot.photoId = await savePhoto(file);
+      } catch (err) {
+        busy();
+        alert('写真を取り込めませんでした：' + err.message);
+        return;
+      }
+      busy();
       if (old) await DB.del('photos', old);
       break;
     }
@@ -336,8 +382,17 @@ $app.addEventListener('click', async e => {
     case 'addmulti': {
       const files = await pickFiles(true);
       if (!files.length) return;
-      toast(`${files.length}枚を取り込み中…`);
-      for (const file of files) sec.slots.push({ id: newId(), lines: captionFor(sec.name), photoId: await savePhoto(file) });
+      let ng = 0;
+      for (let k = 0; k < files.length; k++) {
+        busy(`写真を取り込み中… ${k + 1} / ${files.length}`);
+        try {
+          sec.slots.push({ id: newId(), lines: captionFor(sec.name), photoId: await savePhoto(files[k]) });
+        } catch (err) {
+          ng++;
+        }
+      }
+      busy();
+      if (ng) alert(`${ng}枚の写真を取り込めませんでした`);
       break;
     }
     case 'delsec':
@@ -414,7 +469,7 @@ async function exportExcel() {
     const photos = [];
     for (const s of withPhoto) {
       const p = await DB.get('photos', s.photoId);
-      photos.push({ lines: s.lines, dataUrl: await blobToDataUrl(p.full), w: p.w, h: p.h });
+      photos.push({ lines: s.lines, dataUrl: await blobToDataUrl(asBlob(p.full)), w: p.w, h: p.h });
     }
     const blob = await Album.build(current.cover, photos);
     const c = current.cover;

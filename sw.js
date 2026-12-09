@@ -1,6 +1,6 @@
 // 電波のない現場でも開けるように、アプリのファイルを端末に保存しておく。
 // ファイルを直したら VERSION を上げる（上げないと古いまま表示される）。
-const VERSION = 'v0.2.0';
+const VERSION = 'v0.3.0';
 const FILES = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
   'js/templates.js', 'js/db.js', 'js/excel.js', 'js/app.js',

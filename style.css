@@ -80,3 +80,7 @@ section { margin-top: 18px; }
 .modal-box { background: #fff; border-radius: 14px; padding: 18px; width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 10px; }
 .modal-box h2 { margin: 0; }
 .filename { word-break: break-all; font-size: 14px; color: #4a535e; margin: 0; }
+.busy {
+  position: fixed; inset: 0; z-index: 40; background: rgba(0,0,0,.35); color: #fff;
+  display: flex; align-items: center; justify-content: center; font-size: 17px;
+}

@@ -14,7 +14,10 @@ const EQUIPMENT_TEMPLATES = [
   { key: 'emergency_alarm', name: '非常警報設備' },
   { key: 'escape', name: '避難器具' },
   { key: 'exit_light', name: '誘導灯' },
+  { key: 'smoke_control', name: '防排煙設備' },
   { key: 'standpipe', name: '連結送水管' },
+  { key: 'generator', name: '自家発電設備' },
+  { key: 'battery', name: '蓄電池設備' },
 ];
 
 function findTemplate(key) {
