@@ -8,6 +8,7 @@ const EQUIPMENT_TEMPLATES = [
   { key: 'indoor_hydrant', name: '屋内消火栓設備' },
   { key: 'sprinkler', name: 'スプリンクラー設備' },
   { key: 'sprinkler_water', name: '特定施設水道連結型スプリンクラー設備' },
+  { key: 'mobile_powder', name: '移動式粉末消火設備' },
   { key: 'fire_alarm', name: '自動火災報知設備' },
   { key: 'gas_leak', name: 'ガス漏れ火災警報設備' },
   { key: 'leak_alarm', name: '漏電火災警報器' },
@@ -19,6 +20,7 @@ const EQUIPMENT_TEMPLATES = [
   { key: 'standpipe', name: '連結送水管' },
   { key: 'generator', name: '自家発電設備' },
   { key: 'battery', name: '蓄電池設備' },
+  { key: 'hood', name: 'フード消火' },
   // 設備以外の写真。説明欄は「○○　点検」ではなく caption の文字だけを入れる。
   { key: 'before', name: '点検前', caption: '点検前' },
   { key: 'after', name: '点検後', caption: '点検後' },
