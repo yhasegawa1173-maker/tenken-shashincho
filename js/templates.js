@@ -1,5 +1,6 @@
 // 点検する消防設備の一覧（並びは点検票の総括表の順）。
 // 写真帳を作ると、チェックした設備ごとに写真枠が1つでき、説明欄に「○○　点検」が入る。
+// 最後の3つ（点検前・点検後・不良）は設備ではない写真用で、写真帳でも設備のあとに並ぶ。
 // 設備を足す・消すときは、このファイルを直す。
 // key は保存データとの対応に使うので、一度決めたら変えないこと。
 const EQUIPMENT_TEMPLATES = [
@@ -18,15 +19,20 @@ const EQUIPMENT_TEMPLATES = [
   { key: 'standpipe', name: '連結送水管' },
   { key: 'generator', name: '自家発電設備' },
   { key: 'battery', name: '蓄電池設備' },
+  // 設備以外の写真。説明欄は「○○　点検」ではなく caption の文字だけを入れる。
+  { key: 'before', name: '点検前', caption: '点検前' },
+  { key: 'after', name: '点検後', caption: '点検後' },
+  { key: 'defect', name: '不良', caption: '不良' },
 ];
 
 function findTemplate(key) {
   return EQUIPMENT_TEMPLATES.find(t => t.key === key);
 }
 
-// 説明欄の初期値（1行）
+// 説明欄の初期値（1行）。caption が決めてある項目はその文字だけ、設備は「○○　点検」
 function captionFor(name) {
-  return [`${name}　点検`];
+  const t = EQUIPMENT_TEMPLATES.find(t => t.name === name);
+  return [t && t.caption ? t.caption : `${name}　点検`];
 }
 
 // 設備1つ分の写真帳の区切り
